@@ -9898,6 +9898,7 @@ void func_line_end(void *cookie)
       fp->uf_tml_self[fp->uf_tml_idx] =
         profile_self(fp->uf_tml_self[fp->uf_tml_idx], fp->uf_tml_start,
                      fp->uf_tml_children);
+      profile_may_dump();
     }
     fp->uf_tml_idx = -1;
   }

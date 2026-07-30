@@ -949,6 +949,12 @@ For example, to profile the one_script.vim script file: >
 		"~/" and environment variables in {fname} will be expanded.
 		If {fname} already exists it will be silently overwritten.
 		The variable |v:profiling| is set to one.
+		While profiling runs, {fname} is also updated eagerly
+		(at most once per second) as sourced lines and function
+		lines are executed, instead of only being written when
+		profiling stops.  This means a profile is still available
+		for inspection if Nvim hangs before ":profile stop" or
+		":profile dump" can run.
 
 :prof[ile] stop
 		Write the logfile and stop profiling.
