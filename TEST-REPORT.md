@@ -3,15 +3,22 @@
 **Branch:** `claude/repo-access-1ouqgi` (`3c368923bd`) in `eyalk11/neovim`
 **Base:** `7a309311a2` (`v0.8.0-dev+456`, 2022-era master, profiling still in `src/nvim/ex_cmds2.c`)
 **Issue:** neovim/neovim#30647
+**Also tested against:** upstream master `a7f422fa48` (`v0.13.0-dev`), via a hand port - see Test 3
 **Tested:** 2026-07-30, Windows 10 x64, MSVC 19.44 (VS2022 Community), cmake 3.31.6, Ninja 1.12.1, RelWithDebInfo
 
 ## Verdict
 
 The change does what it claims: a profile is on disk, populated, and continuously refreshed
-while Nvim is running, and it survives a hard kill with no `:profile stop`.
+while Nvim is running, and it survives a hard kill with no `:profile stop`. Verified both on
+the branch's own 2022-era base and, via a hand port, on current upstream master.
 
-One measurable regression: **~7.5% slower** on a profiled tight loop, caused by the throttle
-check itself rather than by the file writes. Details and suggested fix below.
+Two caveats:
+
+1. **The commit does not apply to master.** Its base is 15578 commits behind upstream
+   `a7f422fa48`, and profiling has since moved out of `ex_cmds2.c` into `src/nvim/profile.c`.
+   It needs a rebase/port, not a merge. See Test 3.
+2. A measurable slowdown on profiled code - **~7.5%** on the old base, **~3.4%** on master -
+   caused by the throttle check itself rather than by the file writes. Fix suggested below.
 
 ## What the change does
 
@@ -99,6 +106,49 @@ Suggested fix: avoid the clock read on the common path. Either reuse a timestamp
 already hold, or gate the clock read behind a cheap line counter (e.g. only consult the clock
 every 512 lines). This keeps the 1s bound in practice at close to zero added cost.
 
+## Test 3 - against current upstream master
+
+Tests 1 and 2 above exercise the branch on its own 2022-era base. That base is **15578 commits**
+behind upstream master (`a7f422fa48`, `v0.13.0-dev`), and the code the change touches has since
+been moved: `ex_profile()`, `profile_dump()`, `profile_reset()`, `script_line_end()` and
+`func_line_end()` all live in `src/nvim/profile.c` now, and `ex_cmds2.c` no longer contains any
+of them.
+
+**The commit therefore does not apply to master.** To test the idea there, the logic was ported
+by hand into `profile.c` - same 1s throttle, same reset points (`ex_profile()` on `start`, and
+`profile_reset()`), same two hook call sites. `profile_sub(tm1, tm2)` still returns `tm1 - tm2`
+on master, so the throttle comparison is unchanged.
+
+Same hang-and-hard-kill procedure as Test 1:
+
+| Observation                     | master + port      | master `a7f422fa48` |
+| ------------------------------- | ------------------ | ------------------- |
+| file exists while hung          | yes                | no                  |
+| file present after hard kill    | yes, with data     | no file at all      |
+| file rewritten while still hung | yes (mtime 18:38:58.289 -> 18:39:02.290) | n/a |
+
+Recovered from the killed master+port process:
+
+```
+count  total (s)   self (s)
+2999903              1.472708   while i >= 0
+2999902              1.886278     let i += 1
+2999902              1.927935     let j = i * 2
+```
+
+Overhead on master, same 3M-iteration benchmark, 3 runs each:
+
+| build                | runs (s)         | avg       |
+| -------------------- | ---------------- | --------- |
+| master `a7f422fa48`  | 6.73, 6.71, 6.62 | **6.69s** |
+| master + port        | 6.95, 6.90, 6.93 | **6.92s** |
+
+**~3.4% slower** - about half the penalty seen on the old base, same cause. The three findings
+below all reproduce on master unchanged.
+
+Master also builds cleanly with the current MSVC/cmake toolchain: none of the four workarounds
+in the build-notes section were needed there. Those apply only to the branch's 2022-era base.
+
 ## Other findings (not blockers)
 
 1. **Non-atomic dump.** `profile_dump()` truncates the file in place, so a kill landing *during*
@@ -136,5 +186,5 @@ Also note `build/bin/nvim.exe` needs the deps DLLs (`lua51.dll`, `uv.dll`, `msgp
 `lpeg.dll`, `mpack.dll`) alongside it, otherwise it exits with `0xC0000135`
 (`STATUS_DLL_NOT_FOUND`) and no message.
 
-**Limitation:** because the bundled test rocks were skipped, the busted suite was **not** run.
-Everything above is the manual A/B described in Tests 1 and 2.
+**Limitation:** because the bundled test rocks were skipped, the busted suite was **not** run -
+on either base. Everything above is the manual A/B described in Tests 1, 2 and 3.
